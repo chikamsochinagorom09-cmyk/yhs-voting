@@ -348,6 +348,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [voterId, setVoterId] = useState("");
   const [voterIdInput, setVoterIdInput] = useState("");
+  const [voterPass, setVoterPass] = useState("");
   const [voted, setVoted] = useState({});
   const [selectedElection, setSelectedElection] = useState(null);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
@@ -403,15 +404,32 @@ export default function App() {
   };
 
   useEffect(() => { loadElections(); }, []);
+  useEffect(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem("yhs_voter_session") || "null");
+      if (s && s.id) { setVoterId(s.id); setView("vote"); }
+    } catch (e) { localStorage.removeItem("yhs_voter_session"); }
+  }, []);
 
   const activeElections = elections.filter(e => e.status === "active");
   const totalVotes = (el) => el.candidates ? el.candidates.reduce((s, c) => s + (c.votes || 0), 0) : 0;
 
-  const handleVoterLogin = () => {
-    if (voterIdInput.trim().length < 3) { showToast("Voter ID must be at least 3 characters.", "error"); return; }
-    setVoterId(voterIdInput.trim());
+  const handleVoterLogin = async () => {
+    if (!voterIdInput.trim() || !voterPass) { showToast("Enter your Student ID and password.", "error"); return; }
+    const { data, error } = await supabase.rpc("portal_login", { p_id: voterIdInput.trim(), p_pass: voterPass });
+    if (error || !data || !data.length) { showToast("Invalid Student ID or password.", "error"); return; }
+    const u = data[0];
+    if (u.role !== "student") { showToast("Only students can vote.", "error"); return; }
+    localStorage.setItem("yhs_voter_session", JSON.stringify({ id: u.id, name: u.name }));
+    setVoterPass("");
+    setVoterId(u.id);
     setView("vote");
-    showToast("Welcome, " + voterIdInput.trim() + "!");
+    showToast("Welcome, " + u.name + "!");
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("yhs_voter_session");
+    window.location.reload();
   };
 
   const handleSelectElection = (el) => {
@@ -479,6 +497,7 @@ export default function App() {
             <nav className="nav">
               <button className="nav-btn" onClick={() => setView("welcome")}>Home</button>
               {voterId && <button className="nav-btn" onClick={() => setView("vote")}>My Ballot</button>}
+              {voterId && <button className="nav-btn" onClick={handleLogout}>Logout</button>}
               <button className="nav-btn" onClick={() => setView("assistant")}>🤖 AI Assistant</button>
               {isAdmin && <button className="nav-btn nav-btn-accent" onClick={() => setView("admin")}>Dashboard</button>}
             </nav>
@@ -497,10 +516,14 @@ export default function App() {
               <p className="welcome-sub">A secure and transparent platform for Yeshua High School students to participate in democratic elections. Your vote matters — cast it with confidence.</p>
               <div className="voter-login-card">
                 <h3 className="voter-login-title">Login to Vote</h3>
-                <p className="voter-login-sub">Enter your Student ID to access the ballot.</p>
+                <p className="voter-login-sub">Enter the Student ID and password given to you by the school.</p>
                 <div className="input-group">
                   <label className="input-label">STUDENT ID / VOTER ID</label>
-                  <input placeholder="e.g. YHS-20491" value={voterIdInput} onChange={e => setVoterIdInput(e.target.value)} onKeyDown={e => e.key === "Enter" && handleVoterLogin()} />
+                  <input placeholder="e.g. YHS001" value={voterIdInput} onChange={e => setVoterIdInput(e.target.value)} onKeyDown={e => e.key === "Enter" && handleVoterLogin()} />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">PASSWORD</label>
+                  <input type="password" placeholder="Your password" value={voterPass} onChange={e => setVoterPass(e.target.value)} onKeyDown={e => e.key === "Enter" && handleVoterLogin()} />
                 </div>
                 <button className="btn-primary" style={{width:"100%",marginTop:4}} onClick={handleVoterLogin}>Login to Vote →</button>
               </div>
