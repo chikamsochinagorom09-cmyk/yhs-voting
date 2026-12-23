@@ -348,6 +348,8 @@ export default function App() {
   const [voterId, setVoterId] = useState("");
   const [voterIdInput, setVoterIdInput] = useState("");
   const [voterPass, setVoterPass] = useState("");
+  const [voterToken, setVoterToken] = useState("");
+  const [adminPass, setAdminPass] = useState("");
   const [voted, setVoted] = useState({});
   const [selectedElection, setSelectedElection] = useState(null);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
@@ -406,24 +408,30 @@ export default function App() {
   useEffect(() => {
     try {
       const s = JSON.parse(localStorage.getItem("yhs_voter_session") || "null");
-      if (s && s.id) { setVoterId(s.id); setView("vote"); }
+      if (s && s.id && s.token) { setVoterId(s.id); setVoterToken(s.token); setView("vote"); loadMyVotes(s.token); }
     } catch (e) { localStorage.removeItem("yhs_voter_session"); }
   }, []);
 
   const activeElections = elections.filter(e => e.status === "active");
   const totalVotes = (el) => el.candidates ? el.candidates.reduce((s, c) => s + (c.votes || 0), 0) : 0;
 
+  const loadMyVotes = async (t) => {
+    const { data } = await supabase.rpc("my_votes", { p_token: t });
+    if (data) { const m = {}; data.forEach(r => { m[r.o_election] = r.o_candidate; }); setVoted(m); }
+  };
+
   const handleVoterLogin = async () => {
     if (!voterIdInput.trim() || !voterPass) { showToast("Enter your Student ID and password.", "error"); return; }
-    const { data, error } = await supabase.rpc("portal_login", { p_id: voterIdInput.trim(), p_pass: voterPass });
+    const { data, error } = await supabase.rpc("voter_login", { p_id: voterIdInput.trim(), p_pass: voterPass });
     if (error || !data || !data.length) { showToast("Invalid Student ID or password.", "error"); return; }
     const u = data[0];
-    if (u.role !== "student") { showToast("Only students can vote.", "error"); return; }
-    localStorage.setItem("yhs_voter_session", JSON.stringify({ id: u.id, name: u.name }));
+    localStorage.setItem("yhs_voter_session", JSON.stringify({ id: u.o_id, name: u.o_name, token: u.o_token }));
     setVoterPass("");
-    setVoterId(u.id);
+    setVoterToken(u.o_token);
+    setVoterId(u.o_id);
     setView("vote");
-    showToast("Welcome, " + u.name + "!");
+    loadMyVotes(u.o_token);
+    showToast("Welcome, " + u.o_name + "!");
   };
 
   const handleLogout = () => {
@@ -440,15 +448,14 @@ export default function App() {
 
   const handleConfirmVote = async () => {
     if (!selectedCandidate) { showToast("Please select a candidate first.", "error"); return; }
-    // Check if already voted in DB
-    const { data: existingVote } = await supabase.from("votes").select("id").eq("voter_id", voterId).eq("election_id", selectedElection.id).single();
-    if (existingVote) { showToast("You already voted in this election!", "error"); setVoted(p => ({...p, [selectedElection.id]: selectedCandidate})); setView("vote"); return; }
-    // Record vote
-    const { error: voteError } = await supabase.from("votes").insert({ voter_id: voterId, election_id: selectedElection.id, candidate_id: selectedCandidate });
-    if (voteError) { showToast("Error recording vote. Try again.", "error"); return; }
-    // Increment candidate votes
-    const candidate = selectedElection.candidates.find(c => c.id === selectedCandidate);
-    await supabase.from("candidates").update({ votes: (candidate.votes || 0) + 1 }).eq("id", selectedCandidate);
+    const { error } = await supabase.rpc("cast_vote", { p_token: voterToken, p_election: selectedElection.id, p_candidate: selectedCandidate });
+    if (error) {
+      if (/log in again/i.test(error.message)) { localStorage.removeItem("yhs_voter_session"); window.location.reload(); return; }
+      if (/already voted/i.test(error.message)) loadMyVotes(voterToken);
+      showToast(error.message, "error");
+      setView("vote");
+      return;
+    }
     setVoted(p => ({...p, [selectedElection.id]: selectedCandidate}));
     showToast("Your vote has been recorded! ✓");
     await loadElections();
@@ -459,13 +466,14 @@ export default function App() {
     if (!adminCode) { setAdminError("Enter the admin password."); return; }
     const { data, error } = await supabase.rpc("portal_login", { p_id: "ADMIN", p_pass: adminCode });
     if (error || !data || !data.length || data[0].role !== "admin") { setAdminError("Incorrect admin password."); return; }
-    setAdminCode(""); setIsAdmin(true); setView("admin"); setAdminError("");
+    setAdminPass(adminCode); setAdminCode(""); setIsAdmin(true); setView("admin"); setAdminError("");
     showToast("Admin access granted.");
   };
 
   const handleToggleStatus = async (id, currentStatus) => {
     const next = currentStatus === "active" ? "closed" : currentStatus === "upcoming" ? "active" : "upcoming";
-    await supabase.from("elections").update({ status: next }).eq("id", id);
+    const { error } = await supabase.rpc("admin_set_status", { p_pass: adminPass, p_id: id, p_status: next });
+    if (error) { showToast(error.message, "error"); return; }
     await loadElections();
   };
 
@@ -474,9 +482,9 @@ export default function App() {
     const candidateNames = newElection.candidates.filter(c => c.trim());
     if (candidateNames.length < 2) { showToast("At least 2 candidates required.", "error"); return; }
     const elId = "e_" + Date.now();
-    await supabase.from("elections").insert({ id: elId, title: newElection.title, description: newElection.description, status: "upcoming", start_date: newElection.start_date, end_date: newElection.end_date });
-    const candidates = candidateNames.map((name, i) => ({ id: elId + "_c" + i, election_id: elId, name, bio: "", emoji: "👤", votes: 0 }));
-    await supabase.from("candidates").insert(candidates);
+    const candidates = candidateNames.map((name, i) => ({ id: elId + "_c" + i, election_id: elId, name, bio: "", emoji: "👤" }));
+    const { error } = await supabase.rpc("admin_create_election", { p_pass: adminPass, p_election: { id: elId, title: newElection.title, description: newElection.description, start_date: newElection.start_date, end_date: newElection.end_date }, p_candidates: candidates });
+    if (error) { showToast(error.message, "error"); return; }
     setNewElection({ title: "", description: "", start_date: "", end_date: "", candidates: ["", ""] });
     showToast("Election created!");
     await loadElections();
