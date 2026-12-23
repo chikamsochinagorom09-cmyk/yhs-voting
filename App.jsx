@@ -7,7 +7,6 @@ const SUPABASE_URL = "https://neuqtxqgobqayljgrtgv.supabase.co";
 const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ldXF0eHFnb2JxYXlsamdydGd2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE1ODU0MzQsImV4cCI6MjA4NzE2MTQzNH0.jMRG0kk_UMhrRQOjD4-H8L-IZ4gbk1Bdm5kaWvNyEf4";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON);
 
-const ADMIN_CODE = "YHS@2025";
 
 const SYSTEM_PROMPT = `You are the official AI Assistant for Yeshua High School. Your name is "YHS Assistant".
 You help students with:
@@ -456,9 +455,12 @@ export default function App() {
     setView("vote");
   };
 
-  const handleAdminLogin = () => {
-    if (adminCode === ADMIN_CODE) { setIsAdmin(true); setView("admin"); setAdminError(""); showToast("Admin access granted."); }
-    else { setAdminError("Invalid access code. Try admin123"); }
+  const handleAdminLogin = async () => {
+    if (!adminCode) { setAdminError("Enter the admin password."); return; }
+    const { data, error } = await supabase.rpc("portal_login", { p_id: "ADMIN", p_pass: adminCode });
+    if (error || !data || !data.length || data[0].role !== "admin") { setAdminError("Incorrect admin password."); return; }
+    setAdminCode(""); setIsAdmin(true); setView("admin"); setAdminError("");
+    showToast("Admin access granted.");
   };
 
   const handleToggleStatus = async (id, currentStatus) => {
@@ -602,10 +604,9 @@ export default function App() {
               <div className="auth-card">
                 <span className="auth-icon">🔐</span>
                 <h2 className="auth-title">Admin Access</h2>
-                <p className="auth-sub">Enter your secure access code to manage elections.</p>
-                <input type="password" placeholder="Access code" value={adminCode} onChange={e => setAdminCode(e.target.value)} onKeyDown={e => e.key === "Enter" && handleAdminLogin()} style={{marginBottom:"12px"}} />
+                <p className="auth-sub">Enter the admin password to manage elections.</p>
+                <input type="password" placeholder="Admin password" value={adminCode} onChange={e => setAdminCode(e.target.value)} onKeyDown={e => e.key === "Enter" && handleAdminLogin()} style={{marginBottom:"12px"}} />
                 {adminError && <p className="error-msg">{adminError}</p>}
-                <p className="hint">Default: admin123</p>
                 <button className="btn-primary" style={{width:"100%",marginTop:"8px"}} onClick={handleAdminLogin}>Access Dashboard →</button>
               </div>
             </div>
