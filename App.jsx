@@ -350,6 +350,7 @@ export default function App() {
   const [voterPass, setVoterPass] = useState("");
   const [voterToken, setVoterToken] = useState("");
   const [adminPass, setAdminPass] = useState("");
+  const [totalCast, setTotalCast] = useState(0);
   const [voted, setVoted] = useState({});
   const [selectedElection, setSelectedElection] = useState(null);
   const [selectedCandidate, setSelectedCandidate] = useState(null);
@@ -387,17 +388,24 @@ export default function App() {
   };
 
   // Load elections with candidates and vote counts
-  const loadElections = async () => {
+  const loadElections = async (pass) => {
     setLoading(true);
     await seedDatabase();
     const { data: elData } = await supabase.from("elections").select("*").order("id");
-    const { data: cData } = await supabase.from("candidates").select("*").order("id");
+    const { data: cData } = await supabase.from("candidates").select("id,election_id,name,bio,emoji").order("id");
+    const counts = {};
+    if (pass) {
+      const { data: r } = await supabase.rpc("admin_results", { p_pass: pass });
+      if (r) r.forEach(x => { counts[x.o_id] = x.o_votes; });
+    }
+    const { data: tc } = await supabase.rpc("total_votes_cast");
+    if (tc !== null && tc !== undefined) setTotalCast(Number(tc));
     if (elData && cData) {
       const merged = elData.map(el => ({
         ...el,
         startDate: el.start_date,
         endDate: el.end_date,
-        candidates: cData.filter(c => c.election_id === el.id)
+        candidates: cData.filter(c => c.election_id === el.id).map(c => ({ ...c, votes: counts[c.id] || 0 }))
       }));
       setElections(merged);
     }
@@ -466,7 +474,7 @@ export default function App() {
     if (!adminCode) { setAdminError("Enter the admin password."); return; }
     const { data, error } = await supabase.rpc("portal_login", { p_id: "ADMIN", p_pass: adminCode });
     if (error || !data || !data.length || data[0].role !== "admin") { setAdminError("Incorrect admin password."); return; }
-    setAdminPass(adminCode); setAdminCode(""); setIsAdmin(true); setView("admin"); setAdminError("");
+    setAdminPass(adminCode); await loadElections(adminCode); setAdminCode(""); setIsAdmin(true); setView("admin"); setAdminError("");
     showToast("Admin access granted.");
   };
 
@@ -474,7 +482,7 @@ export default function App() {
     const next = currentStatus === "active" ? "closed" : currentStatus === "upcoming" ? "active" : "upcoming";
     const { error } = await supabase.rpc("admin_set_status", { p_pass: adminPass, p_id: id, p_status: next });
     if (error) { showToast(error.message, "error"); return; }
-    await loadElections();
+    await loadElections(adminPass);
   };
 
   const handleCreateElection = async () => {
@@ -487,7 +495,7 @@ export default function App() {
     if (error) { showToast(error.message, "error"); return; }
     setNewElection({ title: "", description: "", start_date: "", end_date: "", candidates: ["", ""] });
     showToast("Election created!");
-    await loadElections();
+    await loadElections(adminPass);
   };
 
   const statusDot = (s) => s === "active" ? "●" : s === "upcoming" ? "◎" : "○";
@@ -540,7 +548,7 @@ export default function App() {
               <div className="stats-row">
                 <div className="stat"><span className="stat-num">{elections.length}</span><span className="stat-label">Elections</span></div>
                 <div className="stat"><span className="stat-num">{activeElections.length}</span><span className="stat-label">Active</span></div>
-                <div className="stat"><span className="stat-num">{elections.reduce((s, e) => s + totalVotes(e), 0)}</span><span className="stat-label">Votes Cast</span></div>
+                <div className="stat"><span className="stat-num">{totalCast}</span><span className="stat-label">Votes Cast</span></div>
               </div>
               <div className="features-row">
                 <div className="feature-item"><span className="feature-icon">🔒</span><span className="feature-label">Secure Voting</span></div>
